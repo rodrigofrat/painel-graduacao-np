@@ -49,7 +49,6 @@ button,input{font:inherit;color:inherit}
 .brand-text b{font-family:var(--font-display);font-weight:400;font-size:1rem;letter-spacing:.02em}
 .brand-text span{font-size:.75rem;color:var(--np-text-2)}
 .brand-text b,.brand-text span{white-space:nowrap}
-.source-date{font-size:.85rem;color:var(--np-text-2)}
 .topbar .pill{white-space:normal;text-align:right}
 .who .meta{overflow-wrap:anywhere}
 @media(max-width:420px){.pill{font-size:.72rem;padding:6px 10px}}
@@ -336,7 +335,7 @@ function render(st) {
   }).join('');
 
   document.getElementById('app').innerHTML = `
-    <section class="hero">\n      <p class="source-date">Relatório de ${esc(horarioPlanilha(st.ultima) || "data não informada")}</p>
+    <section class="hero">
       <span class="eyebrow">Novo modelo de graduação</span>
       <h1>Painel de <em>Graduação</em></h1>
       <p class="lead">Quem chega primeiro aos <strong>${fmt(CONFIG.META)} diamantes</strong> ganha mais. A ordem de chegada define o seu prêmio.</p>
