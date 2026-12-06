@@ -48,7 +48,7 @@ button,input{font:inherit;color:inherit}
 .brand-text{display:flex;flex-direction:column;line-height:1.05}
 .brand-text b{font-family:var(--font-display);font-weight:400;font-size:1rem;letter-spacing:.02em}
 .brand-text span{font-size:.75rem;color:var(--np-text-2)}
-.brand-text b,.brand-text span{white-space:nowrap}
+.brand-text b,.brand-text span{white-space:nowrap}\n.source-date{font-size:.85rem;color:var(--np-text-2)}\n.topbar .pill{white-space:normal;text-align:right}\n.who .meta{overflow-wrap:anywhere}
 @media(max-width:420px){.pill{font-size:.72rem;padding:6px 10px}}
 @media(max-width:600px){.raffle .cnt{text-align:left;display:flex;align-items:baseline;gap:8px}}
 .pill{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:var(--np-surface);
@@ -182,19 +182,15 @@ footer{text-align:center;color:var(--np-text-2);font-size:.8rem;padding:8px 0 0}
    CONFIGURAÇÃO — edite só este bloco
    ================================================================ */
 const CONFIG = {
-  // Cole aqui a URL do projeto e a chave "anon public" do Supabase.
-  // Enquanto ficarem vazias, a página mostra dados de demonstração.
-  SUPABASE_URL: '',
-  SUPABASE_ANON_KEY: '',
-  TABELA: 'graduacao_diarios',      // colunas: criador, data, diamantes
-  PERIODO_INICIO: '',               // ex.: '2026-12-01' (vazio = todos os dados da tabela)
+  SUPABASE_URL: 'https://nhiprqlfebtzllirrmvi.supabase.co',
+  SUPABASE_ANON_KEY: 'sb_publishable_rmkTm95N8mxAztQBY7gwiQ_Oh94MS_D',
   META: 80000,                      // diamantes para graduar
   VAGAS_RANKING: 100,
   SORTEIO: { qtd: 5, premio: 'Mini Lions' },
 };
 
 // Premiação por ordem de graduação (ate: null = sem limite)
-const FAIXAS = [
+let FAIXAS = [
   { de: 1,   ate: 10,   valor: 30 },
   { de: 11,  ate: 30,   valor: 25 },
   { de: 31,  ate: 50,   valor: 20 },
@@ -213,70 +209,45 @@ const ORD = ['maior', 'segundo maior', 'terceiro maior', 'quarto maior', 'quinto
 const faixaDe = pos => FAIXAS.find(f => pos >= f.de && (f.ate === null || pos <= f.ate));
 
 /* ---------- dados ---------- */
-async function carregarSupabase() {
-  const base = CONFIG.SUPABASE_URL.replace(/\/$/, '');
-  let q = `${base}/rest/v1/${CONFIG.TABELA}?select=criador,data,diamantes&order=data.asc,criador.asc`;
-  if (CONFIG.PERIODO_INICIO) q += `&data=gte.${CONFIG.PERIODO_INICIO}`;
-  const headers = { apikey: CONFIG.SUPABASE_ANON_KEY, Authorization: `Bearer ${CONFIG.SUPABASE_ANON_KEY}` };
-  const out = []; const PAGE = 1000;
-  for (let from = 0; ; from += PAGE) {
-    const r = await fetch(q, { headers: { ...headers, Range: `${from}-${from + PAGE - 1}` } });
-    if (!r.ok) throw new Error(`Supabase respondeu ${r.status}`);
-    const page = await r.json();
-    out.push(...page);
-    if (page.length < PAGE) break;
+async function carregarPainel() {
+  const response = await fetch(CONFIG.SUPABASE_URL + '/rest/v1/graduacao_painel?id=eq.atual&select=payload', {
+    headers: { apikey: CONFIG.SUPABASE_ANON_KEY },
+    cache: 'no-store',
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!response.ok) throw new Error('Falha ao carregar o painel: ' + response.status);
+  const rows = await response.json();
+  const payload = rows[0]?.payload;
+  if (!payload || !Array.isArray(payload.creators) || !Array.isArray(payload.faixas)) {
+    throw new Error('Dados do painel indisponíveis');
   }
-  return out;
+  FAIXAS = payload.faixas;
+  CONFIG.META = payload.meta;
+  CONFIG.VAGAS_RANKING = FAIXAS[FAIXAS.length - 2].ate;
+  const graduados = payload.creators.filter(c => c.pos !== null)
+    .sort((a, b) => a.pos - b.pos || a.nome.localeCompare(b.nome));
+  const corrida = payload.creators.filter(c => c.pos === null)
+    .sort((a, b) => b.diamantes - a.diamantes || a.nome.localeCompare(b.nome));
+  return { graduados, corrida, ultima: payload.sourceUpdatedAt, syncedAt: payload.syncedAt, total: payload.creators.length };
 }
 
-function dadosDemo() {
-  // gerador determinístico para a demonstração ficar sempre igual
-  let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
-  const nomes = ['lu.morais','duda_live','gabizinha','thalesofc','manu.rocha','biel.santos','nanda_tv','pedrinho.live','jujuoficial','carolzinha','rafa.nunes','lele.lives','kaique_tv','mari.flor','vini.oficial','bia.costa','teteu.live','sofi.ana','gui.mendes','lari_tiktok'];
-  const sufix = ['', '_', '.', '1', 'x', 'oficial', 'tv', '22'];
-  const rows = []; const dias = 14; const ini = new Date('2026-11-22T12:00:00Z');
-  for (let i = 0; i < 128; i++) {
-    const nome = nomes[i % nomes.length] + (i >= nomes.length ? sufix[i % sufix.length] + Math.floor(i / nomes.length) : '');
-    const ritmo = 400 + Math.pow(rnd(), 2.4) * 8200; let tot = rnd() * 4000;
-    for (let d = 0; d < dias; d++) {
-      tot += ritmo * (0.4 + rnd() * 1.2);
-      const dt = new Date(ini.getTime() + d * 864e5).toISOString().slice(0, 10);
-      rows.push({ criador: nome, data: dt, diamantes: Math.round(tot) });
-    }
-  }
-  return rows;
+// Os horários da planilha são exibidos como foram registrados, sem conversão de fuso.
+function horarioPlanilha(value) {
+  const text = String(value || '').trim();
+  const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
+  if (iso) return iso[3] + '/' + iso[2] + '/' + iso[1] + (iso[4] ? ' às ' + iso[4] + ':' + iso[5] : '');
+  const local = text.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2}))?/);
+  if (local) return local[1] + '/' + local[2] + '/' + local[3] + (local[4] ? ' às ' + local[4] + ':' + local[5] : '');
+  return text;
 }
-
-/* ---------- regras ---------- */
-function processar(rows) {
-  const por = new Map();
-  for (const r of rows) {
-    if (!r.criador) continue;
-    const k = String(r.criador).trim();
-    if (!por.has(k)) por.set(k, []);
-    por.get(k).push({ data: String(r.data).slice(0, 10), diamantes: Number(r.diamantes) || 0 });
-  }
-  let ultima = '';
-  const criadores = [];
-  for (const [nome, hist] of por) {
-    hist.sort((a, b) => a.data.localeCompare(b.data));
-    const atual = hist[hist.length - 1];
-    if (atual.data > ultima) ultima = atual.data;
-    const bateu = hist.find(h => h.diamantes >= CONFIG.META);
-    criadores.push({ nome, diamantes: atual.diamantes, graduadoEm: bateu ? bateu.data : null, diamNoDia: bateu ? bateu.diamantes : 0 });
-  }
-  // Ordem de chegada: dia em que bateu a meta; empate no mesmo dia → mais diamantes naquele dia
-  const graduados = criadores.filter(c => c.graduadoEm)
-    .sort((a, b) => a.graduadoEm.localeCompare(b.graduadoEm) || b.diamNoDia - a.diamNoDia || a.nome.localeCompare(b.nome))
-    .map((c, i) => ({ ...c, pos: i + 1, valor: faixaDe(i + 1).valor }));
-  const corrida = criadores.filter(c => !c.graduadoEm).sort((a, b) => b.diamantes - a.diamantes || a.nome.localeCompare(b.nome));
-  return { graduados, corrida, ultima, total: criadores.length };
-}
+const horarioSync = value => new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short',
+}).format(new Date(value));
 
 /* ---------- interface ---------- */
 let STATE = null; let mostrarTodos = false; let busca = '';
 
-function render(st, demo) {
+function render(st) {
   const G = st.graduados.length;
   const V = CONFIG.VAGAS_RANKING;
   const idxAberta = FAIXAS.findIndex(f => f.ate === null || G < f.ate);
@@ -326,7 +297,7 @@ function render(st, demo) {
     let rows = doGrupo.map(g => `
       <div class="row ${g.pos <= 3 ? 'top' : ''}">
         <div class="pos num">${g.pos}º</div>
-        <div class="who"><div class="nm">${esc(g.nome)}</div><div class="meta">Bateu em ${dBR(g.graduadoEm)} · <span class="num">${fmt(g.diamantes)}</span> 💎</div></div>
+        <div class="who"><div class="nm">${esc(g.nome)}</div><div class="meta">Bateu em ${esc(horarioPlanilha(g.graduadoEm))} · <span class="num">${fmt(g.diamantes)}</span> 💎</div></div>
         <div class="amt">${usd(g.valor)}</div>
       </div>`).join('');
     if (tam !== null && doGrupo.length < tam) {
@@ -342,7 +313,7 @@ function render(st, demo) {
   }).join('');
 
   document.getElementById('app').innerHTML = `
-    <section class="hero">
+    <section class="hero">\n      <p class="source-date">Relatório de ${esc(horarioPlanilha(st.ultima) || "data não informada")}</p>
       <span class="eyebrow">Novo modelo de graduação</span>
       <h1>Painel de <em>Graduação</em></h1>
       <p class="lead">Quem chega primeiro aos <strong>${fmt(CONFIG.META)} diamantes</strong> ganha mais. A ordem de chegada define o seu prêmio.</p>
@@ -388,17 +359,17 @@ function render(st, demo) {
       <h2 id="h-rules" class="display" style="font-size:1.2rem;color:#fff">Como funciona</h2>
       <ul>
         <li>A posição é definida pela <strong>ordem de chegada</strong> aos ${fmt(CONFIG.META)} diamantes.</li>
-        <li>Quem bater a meta no mesmo dia é ordenado por quem tinha <strong>mais diamantes</strong> naquele dia.</li>
+        <li>A colocação e o horário seguem a aba <strong>Ranking</strong> da planilha. O horário informado para a meta tem prioridade sobre o horário registrado na atualização. Em caso de horário igual, a planilha considera os diamantes ao bater a meta.</li>
         <li>Do 101º em diante, todos que graduarem recebem <strong>${usd(FAIXAS[FAIXAS.length - 1].valor)}</strong>.</li>
         <li>Todos os graduados concorrem ao sorteio de <strong>${CONFIG.SORTEIO.qtd} ${esc(CONFIG.SORTEIO.premio)}</strong>.</li>
-        <li>Os dados são atualizados uma vez por dia.</li>
+        <li>A planilha é sincronizada a cada hora. O site confere novos dados automaticamente.</li>
       </ul>
     </section>
     <footer>Agência NP · Painel de Graduação</footer>`;
 
   const up = document.getElementById('updated');
-  up.className = 'pill' + (demo ? ' demo' : '');
-  up.innerHTML = `<span class="dot"></span><span>${demo ? 'Dados de demonstração' : st.ultima ? 'Atualizado em ' + dBRfull(st.ultima) : 'Sem dados ainda'}</span>`;
+  up.className = 'pill';
+  up.innerHTML = '<span class="dot"></span><span>Sincronizado em ' + esc(horarioSync(st.syncedAt)) + '</span>';
 
   const inp = document.getElementById('busca');
   inp.addEventListener('input', e => { busca = e.target.value; renderCorrida(); });
@@ -422,7 +393,7 @@ function renderCorrida() {
     gradHit = hits.map(g => `<div class="rrow"><div class="rk">✓</div><div>
       <div class="line1"><span class="nm">${esc(g.nome)}</span><span class="dm num">${fmt(g.diamantes)} 💎</span></div>
       <div class="bar"><i style="width:100%"></i></div>
-      <div class="line2"><span>Graduou em ${g.pos}º lugar</span><b>${usd(g.valor)} garantidos</b></div></div></div>`).join('');
+      <div class="line2"><span>Graduou em ${g.pos}º lugar · ${esc(horarioPlanilha(g.graduadoEm))}</span><b>${usd(g.valor)} garantidos</b></div></div></div>`).join('');
   }
 
   el.innerHTML = gradHit + (vis.length ? vis.map(c => {
@@ -441,18 +412,34 @@ function renderCorrida() {
   if (b) b.onclick = () => { mostrarTodos = !mostrarTodos; renderCorrida(); };
 }
 
-(async function init() {
-  const usaSupabase = CONFIG.SUPABASE_URL && CONFIG.SUPABASE_ANON_KEY;
+let carregando = false;
+async function atualizar() {
+  if (carregando) return;
+  carregando = true;
   try {
-    const rows = usaSupabase ? await carregarSupabase() : dadosDemo();
-    STATE = processar(rows);
-    render(STATE, !usaSupabase);
-  } catch (e) {
-    console.error(e);
-    document.getElementById('app').innerHTML = `<div class="card err">Não foi possível carregar o ranking agora. Tente novamente em alguns minutos.</div>`;
-    document.getElementById('updated').innerHTML = '<span class="dot"></span><span>Erro ao carregar</span>';
+    const state = await carregarPainel();
+    STATE = state;
+    render(state);
+    const atraso = Date.now() - new Date(state.syncedAt).getTime();
+    if (atraso > 2 * 60 * 60 * 1000) {
+      document.getElementById('updated').classList.add('demo');
+      document.getElementById('updated').title = 'A sincronização está atrasada. Confira o horário da última atualização.';
+    }
+  } catch (error) {
+    console.error(error);
+    if (!STATE) {
+      document.getElementById('app').innerHTML = '<div class="card err">Não foi possível carregar o ranking agora. Tentaremos novamente automaticamente.</div>';
+    }
+    const updated = document.getElementById('updated');
+    updated.className = 'pill demo';
+    updated.textContent = STATE ? 'Falha ao atualizar · última sincronização ' + horarioSync(STATE.syncedAt) : 'Erro ao carregar';
+  } finally {
+    carregando = false;
   }
-})();
+}
+atualizar();
+setInterval(atualizar, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) atualizar(); });
 </script>
 </body>
 </html>
