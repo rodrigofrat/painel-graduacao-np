@@ -459,6 +459,57 @@ async function atualizar() {
     carregando = false;
   }
 }
+// Um evento por abertura. As atualizações do ranking usam somente atualizar().
+function visitanteDiario() {
+  const dia = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
+  const chave = 'graduacao.visitante.diario';
+  try {
+    const salvo = JSON.parse(localStorage.getItem(chave) || 'null');
+    if (salvo?.dia === dia && /^[0-9a-f-]{36}$/i.test(salvo.id)) return salvo.id;
+    const id = crypto.randomUUID();
+    localStorage.setItem(chave, JSON.stringify({ dia, id }));
+    return id;
+  } catch {
+    return crypto.randomUUID();
+  }
+}
+
+async function registrarAcesso() {
+  const evento = { evento_id: crypto.randomUUID(), visitante_id: visitanteDiario() };
+  for (let tentativa = 0; tentativa < 3; tentativa++) {
+    try {
+      const resposta = await fetch(CONFIG.SUPABASE_URL + '/rest/v1/graduacao_acessos', {
+        method: 'POST',
+        headers: {
+          apikey: CONFIG.SUPABASE_ANON_KEY,
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal',
+        },
+        body: JSON.stringify(evento),
+        keepalive: true,
+        signal: AbortSignal.timeout(12000),
+      });
+      // A repetição mantém o ID do evento para evitar contagem duplicada.
+      if (resposta.ok || resposta.status === 409) return;
+      if (resposta.status < 500 && resposta.status !== 429) return;
+    } catch {
+      // Uma falha de medição não interfere na consulta do ranking.
+    }
+    if (tentativa < 2) await new Promise(resolve => setTimeout(resolve, 3000 * (tentativa + 1)));
+  }
+}
+
+if (document.visibilityState === 'visible') {
+  registrarAcesso().catch(() => {});
+} else {
+  const aoExibirPainel = () => {
+    if (document.visibilityState !== 'visible') return;
+    document.removeEventListener('visibilitychange', aoExibirPainel);
+    registrarAcesso().catch(() => {});
+  };
+  document.addEventListener('visibilitychange', aoExibirPainel);
+}
+
 atualizar();
 setInterval(atualizar, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) atualizar(); });
